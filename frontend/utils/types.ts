@@ -91,3 +91,30 @@ export interface GroupStats {
     amount: number;
   }>;
 }
+
+export type WorkType = 'UTENSILS_CLEANING' | 'FLOOR_CLEANING' | 'CUSTOM';
+
+export interface Work {
+  id: string;
+  name: string;
+  work_type: WorkType;
+  description?: string;
+  group_id: string;
+  created_by: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface WorkAssignment {
+  id: string;
+  work_id: string;
+  user_id: string;
+  group_id: string;
+  assigned_date: string;
+  status: 'PENDING' | 'COMPLETED' | 'SKIPPED';
+  completed_at?: string;
+  created_at: string;
+  work_name?: string;
+  work_type?: string;
+  user_name?: string;
+}

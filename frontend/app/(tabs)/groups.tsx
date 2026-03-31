@@ -174,7 +174,10 @@ export default function GroupsScreen() {
                 </View>
 
                 <View style={styles.groupActions}>
-                  <TouchableOpacity style={styles.actionButton}>
+                  <TouchableOpacity 
+                    style={styles.actionButton}
+                    onPress={() => router.push(`/group-detail/${group.id}`)}
+                  >
                     <Ionicons name="eye-outline" size={18} color="#6366f1" />
                     <Text style={styles.actionButtonText}>View Details</Text>
                   </TouchableOpacity>

@@ -78,3 +78,20 @@ export const notificationAPI = {
     api.get('/notifications', { params: { unread_only } }),
   markAsRead: (id: string) => api.put(`/notifications/${id}/read`),
 };
+
+// Work/Chore API
+export const workAPI = {
+  create: (data: any) => api.post('/works', data),
+  getAll: (groupId: string) => api.get('/works', { params: { group_id: groupId } }),
+  assign: (groupId: string) => api.post('/works/assign', null, { params: { group_id: groupId } }),
+  getTodayAssignments: (groupId: string) => 
+    api.get('/works/assignments/today', { params: { group_id: groupId } }),
+  completeAssignment: (assignmentId: string) => 
+    api.put(`/works/assignments/${assignmentId}/complete`),
+};
+
+// Invitation API
+export const invitationAPI = {
+  sendInvite: (groupId: string, email: string) => 
+    api.post(`/groups/${groupId}/invite`, { email }),
+};
