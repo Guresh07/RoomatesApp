@@ -17,9 +17,12 @@ export default function ProfileScreen() {
         style: 'destructive',
         onPress: async () => {
           try {
+            console.log('Starting logout process...');
             await logout();
-            // Use push with reset to ensure clean navigation
-            router.replace('/');
+            console.log('Logout completed, navigating to login...');
+            // Force navigation to login screen
+            router.dismissAll();
+            router.replace('/(auth)/login');
           } catch (error) {
             console.error('Logout error:', error);
             Alert.alert('Error', 'Failed to logout. Please try again.');
