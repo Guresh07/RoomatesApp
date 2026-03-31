@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -168,11 +169,20 @@ export default function HomeScreen() {
               <Text style={styles.actionText}>View Analytics</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.actionCard}>
-              <View style={[styles.actionIcon, { backgroundColor: '#e0e7ff' }]}>
-                <Ionicons name="enter" size={24} color="#6366f1" />
+            <TouchableOpacity 
+              style={styles.actionCard}
+              onPress={() => {
+                if (groups.length > 0) {
+                  router.push(`/add-expense/${groups[0].id}`);
+                } else {
+                  Alert.alert('No Groups', 'Please create or join a group first');
+                }
+              }}
+            >
+              <View style={[styles.actionIcon, { backgroundColor: '#dcfce7' }]}>
+                <Ionicons name="receipt" size={24} color="#22c55e" />
               </View>
-              <Text style={styles.actionText}>Join Group</Text>
+              <Text style={styles.actionText}>Add Expense</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -193,7 +203,15 @@ export default function HomeScreen() {
             </View>
           ) : (
             recentExpenses.map((expense) => (
-              <View key={expense.id} style={styles.expenseCard}>
+              <TouchableOpacity
+                key={expense.id}
+                style={styles.expenseCard}
+                onPress={() => {
+                  if (expense.status === 'PENDING' && user?.role === 'GROUP_ADMIN') {
+                    router.push(`/review-expense/${expense.id}`);
+                  }
+                }}
+              >
                 <View style={styles.expenseIcon}>
                   <Ionicons
                     name={getCategoryIcon(expense.category) as any}
@@ -222,7 +240,7 @@ export default function HomeScreen() {
                     </Text>
                   </View>
                 </View>
-              </View>
+              </TouchableOpacity>
             ))
           )}
         </View>

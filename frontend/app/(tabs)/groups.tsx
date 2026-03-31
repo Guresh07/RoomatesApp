@@ -183,7 +183,10 @@ export default function GroupsScreen() {
                     <Ionicons name="eye-outline" size={18} color="#6366f1" />
                     <Text style={styles.actionButtonText}>View Details</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.actionButton}>
+                  <TouchableOpacity 
+                    style={styles.actionButton}
+                    onPress={() => router.push(`/add-expense/${group.id}`)}
+                  >
                     <Ionicons name="add-outline" size={18} color="#10b981" />
                     <Text style={[styles.actionButtonText, { color: '#10b981' }]}>Add Expense</Text>
                   </TouchableOpacity>

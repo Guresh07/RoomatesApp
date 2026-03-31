@@ -261,7 +261,15 @@ export default function GroupDetailScreen() {
               </View>
             ) : (
               expenses.map((expense) => (
-                <View key={expense.id} style={styles.expenseCard}>
+                <TouchableOpacity
+                  key={expense.id}
+                  style={styles.expenseCard}
+                  onPress={() => {
+                    if (expense.status === 'PENDING' && isAdmin) {
+                      router.push(`/review-expense/${expense.id}`);
+                    }
+                  }}
+                >
                   <View style={styles.expenseHeader}>
                     <Text style={styles.expenseDescription}>{expense.description}</Text>
                     <Text style={styles.expenseAmount}>${expense.amount.toFixed(2)}</Text>
@@ -276,7 +284,7 @@ export default function GroupDetailScreen() {
                       </Text>
                     </View>
                   </View>
-                </View>
+                </TouchableOpacity>
               ))
             )}
           </View>
