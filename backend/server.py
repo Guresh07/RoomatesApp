@@ -12,16 +12,18 @@ from collections import defaultdict
 
 from models import (
     UserCreate, UserLogin, User, Token, UserRole,
-    GroupCreate, GroupUpdate, Group, GroupWithMembers,
+    GroupCreate, GroupUpdate, Group, GroupWithMembers, GroupInvitation,
     ExpenseCreate, ExpenseUpdate, Expense, ExpenseReview, ExpenseWithUser, ExpenseStatus,
     GroupMemberCreate, GroupMember,
     NotificationCreate, Notification,
-    DashboardStats, GroupStats, ExpenseCategory
+    DashboardStats, GroupStats, ExpenseCategory,
+    WorkCreate, Work, WorkAssignment, WorkAssignmentWithDetails, WorkType
 )
 from auth import (
     get_password_hash, verify_password, create_access_token,
     get_current_user, require_role
 )
+from email_service import send_group_invitation
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -642,6 +644,290 @@ async def mark_notification_read(
     
     updated = await db.notifications.find_one({"id": notification_id})
     return Notification(**updated)
+
+
+# ===== GROUP INVITATION ENDPOINT =====
+
+@api_router.post("/groups/{group_id}/invite")
+async def invite_to_group(
+    group_id: str,
+    invitation: GroupInvitation,
+    current_user: User = Depends(get_current_user)
+):
+    """Send email invitation to join group"""
+    # Check if user is group admin
+    group = await db.groups.find_one({"id": group_id})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+    
+    if group["admin_id"] != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only group admin can invite members"
+        )
+    
+    # Send invitation email
+    try:
+        success = send_group_invitation(
+            to_email=invitation.email,
+            inviter_name=current_user.name,
+            group_name=group["name"],
+            group_id=group_id
+        )
+        
+        if success:
+            return {"message": f"Invitation sent to {invitation.email}"}
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to send invitation email"
+            )
+    except Exception as e:
+        logger.error(f"Error sending invitation: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+
+# ===== WORK/CHORE SCHEDULER ENDPOINTS =====
+
+@api_router.post("/works", response_model=Work, status_code=status.HTTP_201_CREATED)
+async def create_work(
+    work_data: WorkCreate,
+    current_user: User = Depends(get_current_user)
+):
+    """Create a new work/chore for a group"""
+    # Check if user is member of group
+    membership = await db.group_members.find_one({
+        "user_id": current_user.id,
+        "group_id": work_data.group_id,
+        "is_active": True
+    })
+    if not membership:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not a member of this group"
+        )
+    
+    work_id = str(uuid.uuid4())
+    
+    work_dict = {
+        "id": work_id,
+        "name": work_data.name,
+        "work_type": work_data.work_type,
+        "description": work_data.description,
+        "group_id": work_data.group_id,
+        "created_by": current_user.id,
+        "is_active": True,
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.works.insert_one(work_dict)
+    
+    return Work(**work_dict)
+
+
+@api_router.get("/works", response_model=List[Work])
+async def get_works(
+    group_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    """Get all works for a group"""
+    # Check if user is member
+    membership = await db.group_members.find_one({
+        "user_id": current_user.id,
+        "group_id": group_id,
+        "is_active": True
+    })
+    if not membership:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not a member of this group"
+        )
+    
+    works = await db.works.find({
+        "group_id": group_id,
+        "is_active": True
+    }).to_list(1000)
+    
+    return [Work(**work) for work in works]
+
+
+@api_router.post("/works/assign")
+async def assign_works_for_today(
+    group_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    """Auto-assign works to members in rotation for today"""
+    # Check if user is group admin
+    group = await db.groups.find_one({"id": group_id})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+    
+    if group["admin_id"] != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only group admin can assign works"
+        )
+    
+    # Get all active works for the group
+    works = await db.works.find({
+        "group_id": group_id,
+        "is_active": True
+    }).to_list(1000)
+    
+    if not works:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No works found for this group"
+        )
+    
+    # Get all active members
+    members = await db.group_members.find({
+        "group_id": group_id,
+        "is_active": True
+    }).sort("joined_at", 1).to_list(1000)
+    
+    if not members:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No members found in this group"
+        )
+    
+    # Check if already assigned for today
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_end = today_start + timedelta(days=1)
+    
+    existing_assignments = await db.work_assignments.find({
+        "group_id": group_id,
+        "assigned_date": {"$gte": today_start, "$lt": today_end}
+    }).to_list(1000)
+    
+    if existing_assignments:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Works already assigned for today"
+        )
+    
+    # Get the count of previous assignments to determine rotation offset
+    total_assignments = await db.work_assignments.count_documents({"group_id": group_id})
+    rotation_offset = total_assignments % len(members)
+    
+    # Assign works in rotation
+    assignments = []
+    for i, work in enumerate(works):
+        member_index = (i + rotation_offset) % len(members)
+        member = members[member_index]
+        
+        assignment_dict = {
+            "id": str(uuid.uuid4()),
+            "work_id": work["id"],
+            "user_id": member["user_id"],
+            "group_id": group_id,
+            "assigned_date": datetime.utcnow(),
+            "status": "PENDING",
+            "completed_at": None,
+            "created_at": datetime.utcnow()
+        }
+        
+        await db.work_assignments.insert_one(assignment_dict)
+        assignments.append(assignment_dict)
+        
+        # Create notification for the assigned member
+        user = await db.users.find_one({"id": member["user_id"]})
+        notification_dict = {
+            "id": str(uuid.uuid4()),
+            "user_id": member["user_id"],
+            "group_id": group_id,
+            "type": "WORK_ASSIGNED",
+            "title": "New Work Assigned",
+            "message": f"You have been assigned: {work['name']}",
+            "data": {"work_id": work["id"], "assignment_id": assignment_dict["id"]},
+            "is_read": False,
+            "created_at": datetime.utcnow()
+        }
+        await db.notifications.insert_one(notification_dict)
+    
+    return {"message": f"Assigned {len(assignments)} works successfully", "assignments": assignments}
+
+
+@api_router.get("/works/assignments/today", response_model=List[WorkAssignmentWithDetails])
+async def get_today_assignments(
+    group_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    """Get today's work assignments for a group"""
+    # Check if user is member
+    membership = await db.group_members.find_one({
+        "user_id": current_user.id,
+        "group_id": group_id,
+        "is_active": True
+    })
+    if not membership:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not a member of this group"
+        )
+    
+    # Get today's date range
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_end = today_start + timedelta(days=1)
+    
+    # Get assignments for today
+    assignments = await db.work_assignments.find({
+        "group_id": group_id,
+        "assigned_date": {"$gte": today_start, "$lt": today_end}
+    }).to_list(1000)
+    
+    # Enrich with work and user details
+    result = []
+    for assignment in assignments:
+        work = await db.works.find_one({"id": assignment["work_id"]})
+        user = await db.users.find_one({"id": assignment["user_id"]})
+        
+        if work and user:
+            assignment_with_details = WorkAssignmentWithDetails(
+                **assignment,
+                work_name=work["name"],
+                work_type=work["work_type"],
+                user_name=user["name"]
+            )
+            result.append(assignment_with_details)
+    
+    return result
+
+
+@api_router.put("/works/assignments/{assignment_id}/complete")
+async def complete_work_assignment(
+    assignment_id: str,
+    current_user: User = Depends(get_current_user)
+):
+    """Mark a work assignment as completed"""
+    assignment = await db.work_assignments.find_one({"id": assignment_id})
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    
+    # Check if user is the assigned member or group admin
+    group = await db.groups.find_one({"id": assignment["group_id"]})
+    if assignment["user_id"] != current_user.id and group["admin_id"] != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to complete this assignment"
+        )
+    
+    # Update assignment status
+    await db.work_assignments.update_one(
+        {"id": assignment_id},
+        {
+            "$set": {
+                "status": "COMPLETED",
+                "completed_at": datetime.utcnow()
+            }
+        }
+    )
+    
+    return {"message": "Work marked as completed"}
 
 
 # Include the router in the main app

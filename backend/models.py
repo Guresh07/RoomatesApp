@@ -179,3 +179,48 @@ class GroupStats(BaseModel):
     category_breakdown: dict
     member_spending: List[dict]
     daily_spending: List[dict]
+
+# Work/Chore Models
+class WorkType(str, Enum):
+    UTENSILS_CLEANING = "UTENSILS_CLEANING"
+    FLOOR_CLEANING = "FLOOR_CLEANING"
+    CUSTOM = "CUSTOM"
+
+class WorkBase(BaseModel):
+    name: str
+    work_type: WorkType
+    description: Optional[str] = None
+
+class WorkCreate(WorkBase):
+    group_id: str
+
+class Work(WorkBase):
+    id: str
+    group_id: str
+    created_by: str
+    is_active: bool = True
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class WorkAssignmentBase(BaseModel):
+    work_id: str
+    user_id: str
+    assigned_date: datetime
+
+class WorkAssignmentCreate(WorkAssignmentBase):
+    pass
+
+class WorkAssignment(WorkAssignmentBase):
+    id: str
+    group_id: str
+    status: str = "PENDING"  # PENDING, COMPLETED, SKIPPED
+    completed_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class WorkAssignmentWithDetails(WorkAssignment):
+    work_name: str
+    work_type: str
+    user_name: str
+
+# Group Invitation Model
+class GroupInvitation(BaseModel):
+    email: str
